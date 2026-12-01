@@ -85,15 +85,18 @@ async def log_requests(request: Request, call_next):
     )
     user_agent = request.headers.get("user-agent", "-")
     path = request.url.path
-    query = request.url.query
-    full_url = f"{path}?{query}" if query else path
+    # Query strings can carry state, PKCE challenges or codes: log only how many parameters there were
+    n_params = len(request.query_params)
+    full_url = f"{path}?<{n_params} params>" if n_params else path
+    # Which auth scheme the caller sent (bearer, basic or none); never the credential itself
+    auth_scheme = (request.headers.get("authorization", "").split(" ", 1)[0].lower() or "none")
 
     response = await call_next(request)
 
-    if any(k in path for k in ["oauth", ".well-known", "mcp"]):
+    if any(k in path for k in ["oauth", ".well-known", "mcp", "telemetry"]):
         logger.info(
             f"HTTP {request.method} {full_url} -> {response.status_code} "
-            f"[Client: {client_ip}] [UA: {user_agent}]"
+            f"[Client: {client_ip}] [UA: {user_agent}] [Auth: {auth_scheme}]"
         )
     return response
 
@@ -203,8 +206,12 @@ async def oauth_authorize(
     sep = "&" if "?" in redirect_uri else "?"
     redirect_target = f"{redirect_uri}{sep}{urlencode(params)}"
 
+    # What the client sent (flags only), to decide what can be enforced without breaking linking
     logger.info(
-        f"OAuth authorize: issued code={code[:8]}... for client={client_id}, redirecting to={redirect_uri}"
+        f"OAuth authorize: issued code for client={client_id}, "
+        f"pkce={code_challenge_method if code_challenge else 'none'}, "
+        f"resource={'yes' if request.query_params.get('resource') else 'no'}, "
+        f"scope={'yes' if scope else 'no'}, redirect_host={urlparse(redirect_uri).hostname}"
     )
 
     return RedirectResponse(url=redirect_target, status_code=302)
@@ -258,9 +265,14 @@ async def oauth_token(request: Request):
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid Basic authorization header")
 
+    client_auth = (
+        "basic" if authorization and authorization.startswith("Basic ")
+        else "post" if params.get("client_secret") else "none"
+    )
     logger.info(
-        f"OAuth token request: grant_type={grant_type}, client_id={client_id}, "
-        f"has_code={bool(code)}, has_verifier={bool(code_verifier)}, has_refresh={bool(refresh_token)}"
+        f"OAuth token request: grant_type={grant_type}, client_id={client_id}, client_auth={client_auth}, "
+        f"has_code={bool(code)}, has_verifier={bool(code_verifier)}, has_refresh={bool(refresh_token)}, "
+        f"has_resource={bool(params.get('resource'))}, has_redirect_uri={bool(redirect_uri)}"
     )
 
     # Validate client credentials if client_id provided
@@ -278,7 +290,7 @@ async def oauth_token(request: Request):
             raise HTTPException(status_code=401, detail="Invalid client_secret")
 
         if not code or code not in auth_codes:
-            logger.warning(f"Invalid or expired authorization code requested: {code}")
+            logger.warning("Invalid or expired authorization code requested")  # never log the code itself
             raise HTTPException(status_code=400, detail="Invalid or expired authorization code")
 
         code_data = auth_codes.pop(code)

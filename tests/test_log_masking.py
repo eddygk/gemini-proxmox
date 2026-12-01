@@ -36,6 +36,12 @@ def test_uvicorn_access_args_masked():
     assert SECRET not in line and f"/{MASK}/mcp" in line
 
 
+def test_uvicorn_access_query_stripped():
+    line = run("uvicorn.access", '%s - "%s %s HTTP/%s" %d', "203.0.113.5:0", "GET",
+               "/oauth/authorize?state=STATE123&code_challenge=CHAL123&redirect_uri=x", "1.1", 302)
+    assert "STATE123" not in line and "CHAL123" not in line and "/oauth/authorize?<3 params>" in line
+
+
 def test_gateway_request_log_masked():
     line = run("gemini-proxmox", f"HTTP GET /.well-known/oauth-protected-resource/{SECRET}/mcp -> 200 [Client: x] [UA: y]")
     assert SECRET not in line and MASK in line
