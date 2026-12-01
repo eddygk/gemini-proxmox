@@ -24,7 +24,7 @@ Run on the Proxmox VE node shell as `root`:
 ```bash
 bash scripts/setup-pve-user.sh
 ```
-*Creates role `MCPUniversalOps` (`VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Backup`, `Datastore.AllocateSpace`), user `mcp-operator@pve`, and privilege-separated token `operator` (`privsep=1`).*
+*Creates role `MCPUniversalOps` (the nine privileges the tools use: `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Backup`, `VM.Config.CPU`, `VM.Config.Memory`, `Sys.Audit`, `Datastore.Audit`, `Datastore.AllocateSpace`), user `mcp-operator@pve`, and privilege-separated token `operator` (`privsep=1`), and grants the role on `/` to both the user and the token.*
 
 ### Tests
 ```bash

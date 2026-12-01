@@ -30,7 +30,7 @@ flowchart TD
     end
 
     subgraph Hypervisor["Proxmox VE Hypervisor"]
-        PVEAPI["Proxmox REST API :8006\n• User: gemini-operator@pve\n• Token: operator (privsep=1)\n• Role: GeminiOps (Audit, Power, Snapshot, Backup)"]
+        PVEAPI["Proxmox REST API :8006\n• User: mcp-operator@pve\n• Token: operator (privsep=1)\n• Role: MCPUniversalOps (Audit, Power, Snapshot, Backup, CT resources)"]
         Guests["Virtual Machines & LXC Containers"]
     end
 
@@ -53,10 +53,10 @@ flowchart TD
 * **Dual-Format Body Parser:** Handles both standard `application/x-www-form-urlencoded` and Google JSON token exchange payloads without FastAPI stream consumption errors.
 * **5-Layer Defense-in-Depth:**
   1. **Edge WAF Filtering:** Restricts ingress strictly to Google datacenters (AS15169 / AS396982) and browser authorization.
-  2. **128-bit Cryptographic Capability Path:** The MCP endpoint is mounted at an unguessable UUID path.
-  3. **OAuth 2.0 Bearer Authentication:** Enforces signed JWT verification on MCP endpoints.
+  2. **128-bit Cryptographic Capability Path:** The MCP endpoint is mounted at an unguessable random path (`mcp-` plus 32 hex characters).
+  3. **Bearer Authentication:** An `Authorization` header, when sent, must carry a valid gateway-signed JWT or the static bearer token.
   4. **Code-Level Blast-Radius Guardrails:** Hardcoded `PROTECTED_VMIDS` prevents AI from stopping or rebooting critical ingress containers.
-  5. **Hypervisor RBAC Separation:** Dedicated `GeminiOps` Proxmox role strictly excludes VM/storage deletion privileges.
+  5. **Hypervisor RBAC Separation:** The dedicated `MCPUniversalOps` Proxmox role grants no VM, container or storage deletion, no snapshot rollback and no node power privileges.
 * **Backward-Compatible REST Endpoints:** Exposes `/telemetry/*` endpoints authenticated via static LAN Bearer token for local dashboards and agents.
 
 ---
@@ -65,18 +65,18 @@ flowchart TD
 
 | Tool Name | Type | Description |
 |-----------|------|-------------|
-| `pve_cluster_status` | Read | Checks cluster quorum, health, node count, and resource load. |
-| `pve_nodes_list` | Read | Lists hypervisor nodes, online state, CPU/RAM usage, and uptime. |
-| `pve_guests_list` | Read | Returns complete inventory of all VMs and LXCs with running status. |
-| `pve_guest_status` | Read | Detailed status, memory, CPU, and disk usage for a specific VMID. |
-| `pve_storage_list` | Read | Evaluates storage pools and allocated disk usage. |
-| `pve_recent_tasks` | Read | Shows recent tasks (backups, snapshots, starts) with exit statuses. |
-| `pve_guest_start` | Write | Starts a stopped VM or container. |
-| `pve_guest_stop` | Write | Shuts down a guest (fails on `PROTECTED_VMIDS`). |
-| `pve_guest_reboot` | Write | Reboots a guest (fails on `PROTECTED_VMIDS`). |
-| `pve_guest_snapshot` | Write | Takes a live snapshot without vmstate freeze (`vmid`, `snapname`, `description`). |
-| `pve_guest_rollback` | Write | Reverts a guest to a previous snapshot (fails on `PROTECTED_VMIDS`). |
-| `pve_guest_backup` | Write | Initiates an immediate vzdump backup of a guest to specified storage. |
+| `get_cluster_status` | Read | Cluster health, node CPU load, memory use and uptime. |
+| `get_guest_inventory` | Read | All VMs and LXC containers: VMID, name, IP address, state, CPU and memory. Offline nodes are skipped and listed. |
+| `get_storage_health` | Read | Storage pool use (total and used GB) and status. |
+| `get_backup_tasks` | Read | Recent vzdump backup jobs with status and time (`limit`, default 10). |
+| `start_guest` | Write | Starts a stopped VM or container. Needs `ALLOW_POWER_ACTIONS=true`. |
+| `stop_guest` | Write | Force-stops a guest. Needs `ALLOW_POWER_ACTIONS=true`; refuses `PROTECTED_VMIDS`. |
+| `reboot_guest` | Write | Reboots a guest gracefully. Needs `ALLOW_POWER_ACTIONS=true`; refuses `PROTECTED_VMIDS`. |
+| `shutdown_guest` | Write | Shuts a guest down gracefully. Needs `ALLOW_POWER_ACTIONS=true`; refuses `PROTECTED_VMIDS`. |
+| `create_snapshot` | Write | Takes a live disk snapshot without vmstate (`vmid`, `snapname`, `description`). |
+| `backup_guest` | Write | Starts an immediate vzdump backup to the given storage, or `PROXMOX_BACKUP_STORAGE`. |
+| `set_container_resources` | Write | Changes an LXC container's memory, swap or cores live; won't cut a protected container below 256 MB. |
+| `reboot_pve_hypervisor` | Write | Reboots the node named `pve`. Needs `ALLOW_POWER_ACTIONS=true`, `confirm=True`, and `Sys.PowerMgmt`, which the setup script does not grant. |
 
 ---
 
@@ -104,7 +104,7 @@ Log in to your Proxmox VE shell as `root` and run our least-privilege setup scri
 # Downloads and creates the MCPUniversalOps role and dedicated service token
 curl -sSL https://raw.githubusercontent.com/eddygk/gemini-proxmox/main/scripts/setup-pve-user.sh | bash
 ```
-*Creates a dedicated service user and API token with `VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, and `VM.Backup` permissions while strictly omitting container/VM deletion privileges.*
+*Creates role `MCPUniversalOps` with the nine privileges the tools use (`VM.Audit`, `VM.PowerMgmt`, `VM.Snapshot`, `VM.Backup`, `VM.Config.CPU`, `VM.Config.Memory`, `Sys.Audit`, `Datastore.Audit`, `Datastore.AllocateSpace`), user `mcp-operator@pve` and token `operator` (`privsep=1`), and grants the role on `/` to both the user and the token. It grants no deletion, snapshot rollback or node power privileges.*
 
 ### 2. Interactive Setup Wizard (Auto-Generates `.env`)
 Clone the repository and run the interactive CLI wizard:
@@ -190,9 +190,9 @@ Because this gateway implements the official **Model Context Protocol (MCP) Stre
 * **OAuth 2.0 Manual Setup:**
   * **Authorization URL:** `https://pve-mcp.example.com/oauth/authorize`
   * **Token URL:** `https://pve-mcp.example.com/oauth/token`
-  * **Grant Types Supported:** `authorization_code` (with S256 PKCE), `refresh_token`, `client_credentials`.
+  * **Grant Types Supported:** `authorization_code` (with S256 PKCE) and `refresh_token`. Scripts use the static bearer token below.
   * **Client Auth Methods:** `client_secret_post` and `client_secret_basic`.
-* **Static Bearer Token Auth:** For developer environments or agent frameworks that pass static tokens rather than interactive OAuth redirects, supply `Authorization: Bearer <API_BEARER_TOKEN>` or a valid JWT directly in the request headers.
+* **Static Bearer Token Auth:** For developer environments or agent frameworks that pass static tokens rather than interactive OAuth redirects, supply `Authorization: Bearer <GATEWAY_SECRET>` or a valid JWT directly in the request headers.
 
 #### Example 1: Developer IDE / Desktop Configuration (`mcpServers.json` / Cursor / Cline)
 

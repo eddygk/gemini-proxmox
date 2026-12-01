@@ -155,7 +155,6 @@ def openid_configuration(full_path: str = None):
         "grant_types_supported": [
             "authorization_code",
             "refresh_token",
-            "client_credentials",
         ],
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["HS256"],
@@ -217,7 +216,7 @@ async def oauth_authorize(
     return RedirectResponse(url=redirect_target, status_code=302)
 
 
-# RFC 6749 OAuth 2.0 Token Endpoint (Supports Authorization Code, Refresh Token, & Client Credentials)
+# RFC 6749 OAuth 2.0 Token Endpoint (Authorization Code and Refresh Token grants)
 @app.post("/oauth/token")
 @app.post(f"/{settings.mcp_secret_path}/oauth/token")
 async def oauth_token(request: Request):
@@ -247,7 +246,7 @@ async def oauth_token(request: Request):
 
     client_id = params.get("client_id")
     client_secret = params.get("client_secret")
-    grant_type = params.get("grant_type", "client_credentials")
+    grant_type = params.get("grant_type")
     code = params.get("code")
     redirect_uri = params.get("redirect_uri")
     code_verifier = params.get("code_verifier")
@@ -279,13 +278,13 @@ async def oauth_token(request: Request):
     if client_id and client_id != settings.oauth_client_id:
         raise HTTPException(status_code=401, detail="Invalid client_id")
 
-    # Handle Client Credentials Grant
-    if grant_type == "client_credentials":
-        if client_secret != settings.oauth_client_secret:
-            raise HTTPException(status_code=401, detail="Invalid client_secret")
+    # client_credentials is not offered: it issued tokens to anyone holding the client secret, with no user
+    # consent. Scripts use the static bearer token instead (see app/security.py).
+    if not grant_type:
+        raise HTTPException(status_code=400, detail="Missing grant_type")
 
     # Handle Authorization Code Grant
-    elif grant_type == "authorization_code":
+    if grant_type == "authorization_code":
         if client_secret and client_secret != settings.oauth_client_secret:
             raise HTTPException(status_code=401, detail="Invalid client_secret")
 

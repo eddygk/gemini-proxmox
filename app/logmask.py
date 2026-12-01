@@ -3,17 +3,26 @@
 The capability path is a credential: on the MCP mount it is what authorizes a call that
 carries no Authorization header. Both the gateway's request logger and uvicorn's access
 log write request paths, so a filter on each logger replaces the path with a placeholder.
+
+Any other value shaped like a generated capability path (`mcp-` plus 16 or more hex digits) is masked too,
+under its own placeholder, so an old path still sent by a stale client, or a guess, never reaches a log in
+plain text and can still be told apart from the current path.
 """
 import logging
+import re
 
 MASK = "<capability-path>"
+OTHER_MASK = "<other-capability-path>"
 MIN_SECRET_LEN = 16  # short values such as the default "mcp" are not secrets; masking them would mangle logs
+PATH_PATTERN = re.compile(r"mcp-[0-9a-fA-F]{16,}")
 
 
 def mask_secret(value, secret: str):
-    if not isinstance(value, str) or not secret or len(secret) < MIN_SECRET_LEN:
+    if not isinstance(value, str):
         return value
-    return value.replace(secret, MASK)
+    if secret and len(secret) >= MIN_SECRET_LEN:
+        value = value.replace(secret, MASK)
+    return PATH_PATTERN.sub(OTHER_MASK, value)
 
 
 def strip_query(value):

@@ -47,6 +47,24 @@ def test_gateway_request_log_masked():
     assert SECRET not in line and MASK in line
 
 
+def test_other_capability_paths_masked_by_pattern():
+    # a stale client still sending an old path, or a guess: never logged in plain text
+    from app.logmask import OTHER_MASK
+    old = "mcp-" + "ab" * 16
+    line = run("gemini-proxmox", f"HTTP POST /{old}/mcp -> 404 [Client: x] [UA: y] [Auth: none]")
+    assert old not in line and f"/{OTHER_MASK}/mcp" in line
+    line = run("uvicorn.access", '%s - "%s %s HTTP/%s" %d', "203.0.113.5:0", "POST", f"/{old}/mcp", "1.1", 404)
+    assert old not in line and f"/{OTHER_MASK}/mcp" in line
+    # the current path keeps its own placeholder
+    line = run("gemini-proxmox", f"HTTP POST /{SECRET}/mcp -> 200 [Client: x] [UA: y] [Auth: none]")
+    assert SECRET not in line and f"/{MASK}/mcp" in line and OTHER_MASK not in line
+
+
+def test_pattern_masking_without_configured_secret():
+    from app.logmask import mask_secret, OTHER_MASK
+    assert mask_secret("GET /mcp-" + "f" * 32 + "/mcp", "") == f"GET /{OTHER_MASK}/mcp"
+
+
 def test_short_default_path_untouched():
     from app.logmask import mask_secret
     assert mask_secret("POST /mcp/mcp", "mcp") == "POST /mcp/mcp"
