@@ -16,6 +16,7 @@ from proxmoxer import ProxmoxAPI
 from starlette.requests import Request
 
 from app.config import settings
+from app.logmask import install as install_log_mask
 from app.mcp_server import mcp, init_ops
 from app.security import MCPAuthMiddleware, verify_request_auth, _validate_bearer
 
@@ -32,6 +33,8 @@ def get_user_email() -> str:
 # Configure application logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("gemini-proxmox")
+# Keep the capability path (a credential) out of the request log and uvicorn's access log
+install_log_mask(settings.mcp_secret_path)
 
 # Module-level PVE client & ops (single shared instance)
 pve: ProxmoxAPI = None
