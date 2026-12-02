@@ -4,6 +4,12 @@ from app.proxmox_ops import ProxmoxOps
 mcp = FastMCP("Proxmox VE Operator")
 ops: ProxmoxOps = None
 
+# MCP tool annotations (spec names). Without them a client must assume the defaults,
+# readOnlyHint=false and destructiveHint=true, so Gemini files read tools under
+# "Write / delete" and asks before every call, which stalls scheduled checks.
+# Only the read tools are annotated; write tools keep the cautious defaults on purpose.
+READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+
 
 def init_ops(pve_client):
     global ops
@@ -11,25 +17,25 @@ def init_ops(pve_client):
     return ops
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_cluster_status() -> dict:
     """Retrieve overall Proxmox cluster health, node CPU load, memory utilization, and uptime."""
     return ops.get_cluster_status()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_guest_inventory() -> dict:
     """List all virtual machines and LXC containers, including VMID, name, IP address, running state, CPU load, and allocated/used memory."""
     return ops.get_guest_inventory()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_storage_health() -> dict:
     """Check storage pool utilization, total/used gigabytes, and status across all Proxmox pools."""
     return ops.get_storage_health()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_backup_tasks(limit: int = 10) -> dict:
     """Retrieve recent vzdump backup job statuses and timestamps."""
     return ops.get_backup_tasks(limit=limit)

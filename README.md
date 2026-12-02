@@ -78,6 +78,8 @@ flowchart TD
 | `set_container_resources` | Write | Changes an LXC container's memory, swap or cores live; won't cut a protected container below 256 MB. |
 | `reboot_pve_hypervisor` | Write | Reboots the node named `pve`. Needs `ALLOW_POWER_ACTIONS=true`, `confirm=True`, and `Sys.PowerMgmt`, which the setup script does not grant. |
 
+The four Read tools carry the MCP annotations `readOnlyHint: true` and `destructiveHint: false`, so clients such as Gemini can treat them as read-only instead of asking before every call. The Write tools carry no annotations and keep the spec's cautious defaults (may write, may be destructive).
+
 ---
 
 ## Cloudflare Edge WAF Architecture (Free Plan Solution)
