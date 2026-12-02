@@ -19,7 +19,7 @@ flowchart TD
     end
 
     subgraph Edge["Cloudflare Edge Security"]
-        WAF["WAF Custom Perimeter Rule\n• Allow: Google ASNs (AS15169, AS396982)\n• Allow: /oauth/authorize (Browser Consent)\n• Block: All other public traffic (HTTP 403)"]
+        WAF["WAF Custom Perimeter Rule (host-scoped)\n• Allow: your MCP client's backend\n• Allow: /oauth/authorize (Browser Consent)\n• Stop: all other public traffic"]
         Tunnel["Cloudflare Zero Trust Tunnel\n(Encrypted QUIC)"]
     end
 
@@ -52,7 +52,7 @@ flowchart TD
 * **Built-in OAuth 2.0 & OIDC Authorization Server:** Full RFC-compliant OpenID Connect discovery (`/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`), browser consent redirect flow (`/oauth/authorize`), and token issuance with signed HMAC-SHA256 JWT `id_token`.
 * **Dual-Format Body Parser:** Handles both standard `application/x-www-form-urlencoded` and Google JSON token exchange payloads without FastAPI stream consumption errors.
 * **5-Layer Defense-in-Depth:**
-  1. **Edge WAF Filtering:** Restricts ingress strictly to Google datacenters (AS15169 / AS396982) and browser authorization.
+  1. **Edge WAF Filtering:** A host-scoped rule lets only your MCP client's backend and the browser consent path through; everything else stops at the edge.
   2. **128-bit Cryptographic Capability Path:** The MCP endpoint is mounted at an unguessable random path (`mcp-` plus 32 hex characters).
   3. **Bearer Authentication:** An `Authorization` header, when sent, must carry a valid gateway-signed JWT or the static bearer token.
   4. **Code-Level Blast-Radius Guardrails:** Hardcoded `PROTECTED_VMIDS` prevents AI from stopping or rebooting critical ingress containers.
@@ -88,13 +88,12 @@ On Cloudflare's Free tier, **Bot Fight Mode** runs in an isolated pipeline prior
 
 ### The Solution:
 1. Turn **Bot Fight Mode OFF** under *Security > Bots*.
-2. Add a targeted **WAF Custom Rule** under *Security > Security rules*:
-   ```text
-   (http.host eq "pve-mcp.example.com" and not ip.src.asnum in {15169 396982} and not http.request.uri.path contains "/oauth/authorize")
-   ```
-3. Set Action to **Block** (HTTP 403).
+2. Add a **WAF Custom Rule** under *Security > Security rules* that covers only the gateway host and does three things:
+   - lets your MCP client's backend reach `/oauth/token` and the MCP endpoint, since it makes the token exchange and every tool call;
+   - keeps the browser consent path `/oauth/authorize` reachable;
+   - stops everything else at Cloudflare's edge, before it reaches the tunnel or the origin.
 
-**Result:** Google datacenters (AS15169 / AS396982) connect seamlessly to token and MCP endpoints, human browsers can complete `/oauth/authorize`, and all untrusted internet traffic is blocked cold at the edge.
+Keep the allowed set as narrow as your own logs show it needs to be, and re-check it when your clients change.
 
 ---
 
@@ -249,7 +248,7 @@ asyncio.run(main())
 
 > [!NOTE]
 > **Edge WAF Considerations for Non-Google Clients:**
-> The Cloudflare WAF Custom Rule in this guide specifically allows Google ASNs (`AS15169`, `AS396982`). If you are connecting a client from another cloud provider (e.g. AWS, Anthropic, Azure) or a local IP, update your Cloudflare WAF rule to permit your client's source IP / ASN, or route traffic over a private LAN / WireGuard tunnel.
+> The edge rule applies to every client: a client the rule doesn't allow is stopped at Cloudflare, so allow it in the rule, or reach the gateway over a private network such as WireGuard or Tailscale.
 
 ---
 
